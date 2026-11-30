@@ -21,7 +21,10 @@ One run = one congestion control algorithm, one repetition:
     5. stop the server and the captures, copy every file to donald
     6. check that the run is valid and write manifest.json
 
-Results, relative to the repository root:
+The local copy of the testbed in Docker (local/docker-compose.yml) works the same way:
+    python3 runner.py --inventory local/inventory.yml run campaigns/smoke.yml
+
+Results, relative to the repository root (results_dir in the inventory, default "results"):
     results/<campaign>/campaign.yml        copy of the campaign file
     results/<campaign>/testbed.json        code versions and kernels of the hosts
     results/<campaign>/runs.csv            one line per run: algorithm, validity, median FCT
@@ -49,7 +52,6 @@ except ImportError:
 
 TESTBED_DIR = Path(__file__).resolve().parent
 REPO_DIR = TESTBED_DIR.parent
-RESULTS_DIR = REPO_DIR / "results"
 REMOTE_ROOT = "/tmp/thesis-runs"
 SERVER_PORT = 4433
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -81,19 +83,30 @@ def log(msg):
     print(f"[{datetime.datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 class Host:
-    """A testbed machine: runs shell commands locally or over SSH."""
+    """A testbed machine: runs shell commands locally, over SSH, or in a Docker container."""
 
     def __init__(self, name, hvars, deploy_dir):
         self.name = name
         self.v = hvars
         self.addr = hvars.get("ansible_host", name)
-        self.local = hvars.get("ansible_connection") == "local"
+        connection = hvars.get("ansible_connection", "ssh")
+        self.local = connection == "local"
+        # Local testbed (local/docker-compose.yml): ansible_host is the container name.
+        self.docker = connection in ("docker", "community.docker.docker")
         # "~/x" becomes "$HOME/x", so that the shell on the host expands it.
         self.deploy = "$HOME" + deploy_dir[1:] if deploy_dir.startswith("~") else deploy_dir
 
     def _argv(self, cmd):
-        return ["bash", "-c", cmd] if self.local else ["ssh"] + SSH_OPTS + [self.addr, cmd]
+        if self.local:
+            return ["bash", "-c", cmd]
+        if self.docker:
+            return ["docker", "exec", self.addr, "bash", "-c", cmd]
+        return ["ssh"] + SSH_OPTS + [self.addr, cmd]
 
     def sh(self, cmd, timeout=60, check=True):
         try:
@@ -127,6 +140,7 @@ class Testbed:
     def __init__(self, inventory_path):
         inv = yaml.safe_load(Path(inventory_path).read_text())["all"]
         self.vars = inv.get("vars", {})
+        self.results_dir = REPO_DIR / self.vars.get("results_dir", "results")
         deploy = self.vars.get("deploy_dir", "~/thesis-deploy")
         groups = inv["children"]
 
@@ -139,8 +153,9 @@ class Testbed:
             sys.exit("inventory.yml: expected exactly one router and one receiver")
         self.router = next(iter(routers.values()))
         self.receiver = next(iter(receivers.values()))
-        if not self.receiver.local:
-            sys.exit("inventory.yml: the receiver must be this machine (ansible_connection: local)")
+        if not (self.receiver.local or self.receiver.docker):
+            sys.exit("inventory.yml: the receiver must be this machine (ansible_connection: local) "
+                     "or a container (ansible_connection: docker)")
         self.hosts = dict(self.senders)
         self.hosts[self.router.name] = self.router
         self.hosts[self.receiver.name] = self.receiver
@@ -211,7 +226,9 @@ def bottleneck_commands(tb, net):
 
 
 def ping_rtt(host, ip, count=5):
-    out = host.out(f"ping -c {count} -i 0.2 -q {ip}", timeout=30)
+    # The first ping is not counted: if the ARP cache is empty, the address resolution
+    # also goes through the netem delay and the first RTT is much longer.
+    out = host.out(f"ping -c 1 -W 2 {ip} > /dev/null; ping -c {count} -i 0.2 -q {ip}", timeout=30)
     m = re.search(r"= ([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+) ms", out)
     if m is None:
         raise RuntimeError(f"{host.name}: cannot read ping output for {ip}")
@@ -326,7 +343,7 @@ def run_one(tb, c, run, out_dir, versions):
         "sender": sender.name, "router": router.name, "receiver": receiver.name,
         "network": c["network"], "workload": w, "logging": c["logging"], "quic": c["quic"],
         "pinning": c["pinning"], "versions": versions, "runner_commit": runner_version(),
-        "start_utc": datetime.datetime.utcnow().isoformat() + "Z",
+        "start_utc": utc_now(),
     }
 
     # 1. clean state
@@ -365,7 +382,7 @@ def run_one(tb, c, run, out_dir, versions):
 
     udp_after = {h.name: udp_counters(h) for h in (sender, receiver)}
     tc_after = {d: router.out(f"tc -s qdisc show dev {d}") for d in router_devs}
-    manifest["end_utc"] = datetime.datetime.utcnow().isoformat() + "Z"
+    manifest["end_utc"] = utc_now()
 
     # copy every file to donald, then remove the run folders on the hosts
     for h in involved:
@@ -458,11 +475,12 @@ def cmd_check(args):
 
 
 def cmd_plan(args):
+    tb = Testbed(args.inventory)
     c = load_campaign(args.campaign)
     runs = plan_runs(c)
     print(f"Campaign {c['name']}: {len(runs)} runs, sender {c['sender']}, network {c['network']}")
     for r in runs:
-        done = (RESULTS_DIR / c["name"] / r["run_id"] / "manifest.json").exists()
+        done = (tb.results_dir / c["name"] / r["run_id"] / "manifest.json").exists()
         print(f"  {r['run_id']}{'   (done)' if done else ''}")
     return 0
 
@@ -487,7 +505,7 @@ def cmd_run(args):
     c = load_campaign(args.campaign)
     if c["sender"] not in tb.senders:
         sys.exit(f"sender '{c['sender']}' is not in the senders group of {args.inventory}")
-    camp_dir = RESULTS_DIR / c["name"]
+    camp_dir = tb.results_dir / c["name"]
     camp_dir.mkdir(parents=True, exist_ok=True)
 
     versions, problems = preflight(tb)
@@ -509,6 +527,8 @@ def cmd_run(args):
                 old = json.loads(manifest_path.read_text())
                 if old.get("valid") or not args.rerun_invalid:
                     continue
+            if out_dir.exists():
+                # An invalid run that is redone, or a run interrupted before its manifest was written.
                 shutil.rmtree(out_dir)
             log(f"run {i + 1}/{len(runs)}: {run['run_id']}")
             out_dir.mkdir(parents=True)
