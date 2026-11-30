@@ -10,7 +10,7 @@ A QUIC congestion control algorithm for short flows, implemented in picoquic.
 | `research_docs/` | Research notes, design and testbed plans |
 | `picoquic/` | Fork of [picoquic](https://github.com/private-octopus/picoquic) (git submodule, branch `dash`) with the new algorithm |
 | `apps/` | Testbed programs: `wip_server` and `wip_client`, with congestion control logging |
-| `testbed/` | Ansible playbooks and the experiment runner for the 4 servers; `testbed/local/`: the same setup in Docker on one computer |
+| `testbed/` | Ansible playbooks and the experiment runner for the 4 servers; `testbed/local/`: the same setup in Docker on one computer; `sim_runner.py`: the same campaigns on the simulator |
 | `sim/` | Spec files for the picoquic simulator. qlogs are written to `sim/qlogs/` and are not tracked |
 
 ## Getting the code
@@ -84,7 +84,7 @@ Success, 0, 326385, 0, 0, wip_1MB
 
 The completion time is when the main connection finishes, including its closing exchange. For the exact time of the last byte, read the qlog.
 
-Example: a 1 MB download over 100 Mbit/s with a 50 ms RTT and a 1 BDP buffer takes 374 ms with `cubic` and 326 ms with `wip`.
+Example: a 1 MB download with `data_rate_in_gbps: 0.1`, a 50 ms RTT and a 1 BDP buffer takes 374 ms with `cubic` and 326 ms with `wip`.
 
 ### Spec files
 
@@ -113,7 +113,7 @@ All times are in microseconds.
 | `nb_connections` | Total connections, 1 to 5 (1 main + up to 4 background) | |
 | `background_cc_algo`, `background_scenario_text`, `background_start_time` | The same settings for the background connections, which all share them | |
 | `main_cc_options`, `background_cc_options` | Option string passed to the algorithm | |
-| `data_rate_in_gbps` | Bottleneck rate in both directions (`0.1` = 100 Mbit/s) | 0.01 |
+| `data_rate_in_gbps` | Bottleneck rate in both directions. The link really sends at this value / 1.024², so `0.1` gives 95.4 Mbit/s and `0.1048576` gives 100 Mbit/s | 0.01 |
 | `latency` | One-way delay; the RTT is twice this | 10000 |
 | `queue_delay_max` | Buffer size, expressed as the longest queueing delay before packets are dropped (buffer in bytes = rate × this). 0 means no limit | 0 |
 | `jitter`, `wifi_jitter` | Delay jitter; `wifi_jitter: 1` switches from Gaussian to Wi-Fi-like jitter | 0 |
@@ -134,6 +134,78 @@ All times are in microseconds.
 - The run stops when the main connection ends; background connections are cut off.
 
 The simulator is for fast, repeatable development. Results for the thesis come from the testbed.
+
+### Campaigns on the simulator (`sim_runner.py`)
+
+[testbed/sim_runner.py](testbed/sim_runner.py) runs the testbed's campaign files on `pico_sim` and stores the results like the testbed's.
+- **Same campaigns:** the same files with the same algorithms, repetitions, network and workload, and the same run IDs, so runs can be paired across platforms.
+- **One simulation per connection:** every connection of `wip_client` becomes one `pico_sim` simulation, which takes milliseconds. Simulations run in parallel on all CPUs.
+
+In Docker, where `pico_sim` comes from the shared build:
+```sh
+cd testbed/local
+docker compose build                                    # once, after a change to the Dockerfile
+docker compose run --rm sim run campaigns/cold_start.yml
+docker compose run --rm sim plan campaigns/cold_start.yml
+```
+On Linux or WSL, after building (`build/picoquic/pico_sim`):
+```sh
+cd testbed
+python3 sim_runner.py run campaigns/smoke.yml campaigns/cold_start.yml   # several campaigns at once
+```
+| Option | Meaning |
+|---|---|
+| `--jobs N` | Simulations in parallel (default: all CPUs) |
+| `--repetitions N` | Override the campaign's repetitions |
+| `--rerun-invalid` | Run the invalid runs again; runs with a manifest are skipped otherwise |
+| `--results DIR` | Results folder (default `results/sim`) |
+| `--pico-sim PATH` | The `pico_sim` binary (default `build/picoquic/pico_sim`) |
+
+**Sweeps:** `network.rate_mbit`, `rtt_ms` and `buffer_bdp` may be lists in a campaign for the simulator. Every combination becomes its own campaign, `<name>__<rate>M_<rtt>ms_<bdp>bdp`. The testbed runner only takes single values.
+
+How a campaign becomes a simulation:
+
+| Campaign | `pico_sim` |
+|---|---|
+| `rate_mbit` | `data_rate_in_gbps` = rate / 1000 × 1.024², so the link really runs at `rate_mbit` |
+| `rtt_ms` | `latency` = rtt / 2 in each direction |
+| `buffer_bdp` | `queue_delay_max` = buffer_bdp × rtt (drop-tail), at least 3 packets as on the testbed |
+| `workload` | Each connection is a quicperf scenario with one stream per request: same response sizes, sequential or `parallel`. `gap_ms` only spaces the connections on the time axis, since the simulated network is idle between them anyway |
+| `logging.sample_us`, `logging.qlog` | Sampling of `server_cc.csv`; copy the qlogs into the results |
+| `sim.request_bytes`, `sim.jitter_us` | Optional: request size (default 32) and `pico_sim` jitter (default 0) |
+
+Results go to `results/sim/<campaign>/`, with the same files and columns as on the testbed:
+
+| File | Contents |
+|---|---|
+| `campaign.yml`, `simulator.json`, `runs.csv` | The campaign as run, the code commits and link parameters, one line per run |
+| `<run_id>/manifest.json` | As on the testbed, with `"platform": "pico_sim"` and the `pico_sim` parameters |
+| `<run_id>/client/client_req.csv` | The columns of `wip_client --req-log`, from the client's qlog |
+| `<run_id>/server/server_cc.csv` | The columns of `wip_server --cc-log`, from the server's qlog, every `sample_us` |
+| `<run_id>/sim/` | The spec of each connection and the output of `pico_sim` |
+
+- **Folder names:** the folders are `client/` and `server/` instead of host names. The manifest names them (`receiver`, `sender`) on every platform, so an analysis script finds `client_req.csv` at `<run_id>/<manifest receiver>/` everywhere.
+- **Times:** in simulated microseconds. Connections follow each other on one time axis, `gap_ms` apart.
+- **Columns the qlogs don't provide stay empty:** `state`, `rtt_variant_us`, the bandwidth estimates, `spurious_losses` and `slow_start_exited`. `status` is 0, because quicperf has no HTTP status; use `ok`.
+- **Not available:** pcaps, perflogs and the bottleneck drop counter.
+
+**Differences from the testbed.** Expect different numbers, not only a different format:
+- **Application:** quicperf instead of HTTP/3.
+- **Delay and rate:** the delay is split over both directions, and the reverse direction is rate-limited too.
+- **Timing:** there is no processing time, and pacing is perfect.
+
+The last point changes the start of a transfer:
+- **Simulator:** the first ACKs after the handshake arrive perfectly spaced. CUBIC and `wip` raise their window in slow start to half of *peak bandwidth estimate × RTT* (`picoquic_cc_update_target_cwin_estimation`), so the window jumps from 15 KB to about 50 KB one millisecond after the request arrives.
+- **Docker:** this jump doesn't happen, and the first packets are paced at about 3 Mbit/s.
+
+On `smoke` (100 Mbit/s, 50 ms), that makes the simulator's FCTs 15–30% lower:
+
+| Request | Simulator | Docker |
+|---|---|---|
+| 100 KB, wip | 117 ms | 160 ms |
+| 1 MB, cubic | 267 ms | 354 ms |
+
+**Repetitions** differ only slightly: picoquic picks random initial packet numbers, which changes packet sizes by a byte here and there.
 
 ## Testbed programs: `wip_server` and `wip_client`
 
@@ -391,8 +463,8 @@ minnie 10.37.2.1 --- 10.37.2.254 [to-minnie]  daisy
 
 | File | Purpose |
 |---|---|
-| `docker-compose.yml` | A build container and the four machines, connected by three networks with fixed addresses |
-| `Dockerfile` | One Ubuntu 24.04 image with the build tools and network utilities |
+| `docker-compose.yml` | A build container and the four machines, connected by three networks with fixed addresses; a `sim` service for [simulator campaigns](#campaigns-on-the-simulator-sim_runnerpy) |
+| `Dockerfile` | One Ubuntu 24.04 image with the build tools, network utilities and Python |
 | `container.sh` | Runs inside the containers: build, routes through daisy, offloads off, the bottleneck |
 | `inventory.yml` | The containers, for the runner: it reaches them with `docker exec` |
 
