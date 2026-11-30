@@ -10,7 +10,7 @@ A QUIC congestion control algorithm for short flows, implemented in picoquic.
 | `research_docs/` | Research notes, design and testbed plans |
 | `picoquic/` | Fork of [picoquic](https://github.com/private-octopus/picoquic) (git submodule, branch `dash`) with the new algorithm |
 | `apps/` | Testbed programs: `wip_server` and `wip_client`, with congestion control logging |
-| `testbed/` | Ansible playbooks and the experiment runner for the 4 servers |
+| `testbed/` | Ansible playbooks and the experiment runner for the 4 servers; `testbed/local/`: the same setup in Docker on one computer |
 | `sim/` | Spec files for the picoquic simulator. qlogs are written to `sim/qlogs/` and are not tracked |
 
 ## Getting the code
@@ -137,7 +137,7 @@ The simulator is for fast, repeatable development. Results for the thesis come f
 
 ## Testbed programs: `wip_server` and `wip_client`
 
-`wip_server` is an HTTP/3 server that uses one congestion control algorithm, chosen at startup, for every connection. `wip_client` downloads documents from it and records the timing of every request. Both accept the standard picoquic options (the same as `picoquicdemo`; `-h` lists them) plus the long options below. The source is in `apps/`.
+`wip_server` is an HTTP/3 server that uses one congestion control algorithm, chosen at startup, for every connection. `wip_client` downloads documents from it and records the timing of every request. Both accept the standard picoquic options (the same as `picoquicdemo`; `-h` lists them) plus the long options below. The source is in `apps/`; [apps/README.md](apps/README.md) explains how the code works and which parts of picoquic it uses.
 
 ### Quick test on one machine
 
@@ -379,6 +379,52 @@ ansible-playbook teardown.yml -K
 ```
 
 This removes the qdiscs, experiment addresses and routes, and the sudoers file, and restores IP forwarding on daisy. The deployed code and the packages stay. A reboot resets everything else.
+
+## Local copy of the testbed (Docker)
+
+[testbed/local/](testbed/local/) runs the same four machines as Docker containers on one computer. It has the same topology, the same bottleneck on daisy and the same programs, and the runner works with it unchanged. Use it to try things out and debug campaigns before using the real testbed. Results for the thesis come from the real testbed: here all containers share one CPU and kernel.
+
+```
+mickey 10.37.1.1 --- 10.37.1.254 [to-mickey]          [to-donald] 10.37.3.254 --- 10.37.3.1 donald
+minnie 10.37.2.1 --- 10.37.2.254 [to-minnie]  daisy
+```
+
+| File | Purpose |
+|---|---|
+| `docker-compose.yml` | A build container and the four machines, connected by three networks with fixed addresses |
+| `Dockerfile` | One Ubuntu 24.04 image with the build tools and network utilities |
+| `container.sh` | Runs inside the containers: build, routes through daisy, offloads off, the bottleneck |
+| `inventory.yml` | The containers, for the runner: it reaches them with `docker exec` |
+
+How it works:
+- **No copy of the code:** the repository is mounted at `/thesis` in every container. The build container compiles it into a Docker volume mounted at `/thesis/build`, which all containers share.
+- **The default bottleneck:** daisy starts with 100 Mbit/s, +50 ms RTT and a 1 BDP buffer (`BOTTLENECK` in `docker-compose.yml`). The runner replaces it with the campaign's network before each run.
+
+Requires Docker Desktop (on Windows, with the WSL 2 backend) or Docker Engine on Linux, and Python 3 with PyYAML (`pip install pyyaml`). The runner also works from PowerShell.
+
+```sh
+cd testbed/local
+docker compose up -d                  # build the code, start the containers
+docker compose run --rm build         # rebuild after changing the code
+docker compose down                   # stop and remove the containers (-v also deletes the build)
+```
+
+Running a campaign:
+```sh
+cd testbed
+python3 runner.py --inventory local/inventory.yml check
+python3 runner.py --inventory local/inventory.yml run campaigns/smoke.yml
+```
+Results go to `results/local/<campaign>/` (`results_dir` in the inventory), separate from the testbed's results.
+
+By hand:
+```sh
+docker exec -d thesis-mickey /thesis/build/wip_server -G cubic          # server in the background
+docker exec thesis-donald /thesis/build/wip_client --sizes 10000,1000000 10.37.1.1
+docker exec thesis-mickey pkill wip_server
+docker exec thesis-daisy bash /thesis/testbed/local/container.sh shape 20 100 0.5   # 20 Mbit/s, +100 ms, 0.5 BDP
+docker exec thesis-daisy bash /thesis/testbed/local/container.sh shape off
+```
 
 ## Changes to picoquic: the `wip` algorithm
 
