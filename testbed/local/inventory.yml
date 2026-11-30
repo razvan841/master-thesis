@@ -1,0 +1,48 @@
+# The local testbed (docker-compose.yml in this folder), for runner.py:
+#
+#   python3 runner.py --inventory local/inventory.yml check
+#   python3 runner.py --inventory local/inventory.yml run campaigns/smoke.yml
+#
+# Same structure as ../inventory.yml. The runner reaches the containers with
+# "docker exec" (ansible_connection: docker; ansible_host is the container name).
+# Not for Ansible: docker-compose.yml already sets everything up.
+
+all:
+  vars:
+    deploy_dir: /thesis             # the repository, mounted in every container
+    results_dir: results/local      # keeps local results apart from the testbed's
+
+  children:
+    senders:
+      hosts:
+        mickey:
+          ansible_connection: docker
+          ansible_host: thesis-mickey
+          exp_ip: 10.37.1.1
+          router_ip: 10.37.1.254
+          exp_routes: [10.37.3.0/24]
+        minnie:
+          ansible_connection: docker
+          ansible_host: thesis-minnie
+          exp_ip: 10.37.2.1
+          router_ip: 10.37.2.254
+          exp_routes: [10.37.3.0/24]
+
+    router:
+      hosts:
+        daisy:
+          ansible_connection: docker
+          ansible_host: thesis-daisy
+          router_links:
+            - { dev: to-mickey, ip: 10.37.1.254, peer: mickey }
+            - { dev: to-minnie, ip: 10.37.2.254, peer: minnie }
+            - { dev: to-donald, ip: 10.37.3.254, peer: donald }
+
+    receiver:
+      hosts:
+        donald:
+          ansible_connection: docker
+          ansible_host: thesis-donald
+          exp_ip: 10.37.3.1
+          router_ip: 10.37.3.254
+          exp_routes: [10.37.1.0/24, 10.37.2.0/24]

@@ -1,0 +1,86 @@
+# Local copy of the testbed: the four machines as Docker containers on one computer.
+# Same topology, same bottleneck (tc on daisy), same programs, same runner.
+# For trying things out and debugging; results for the thesis come from the real testbed.
+#
+#   cd testbed/local
+#   docker compose up -d              build the code, start the containers (100 Mbit/s, +50 ms RTT)
+#   docker compose run --rm build     rebuild after changing the code
+#   docker compose down               stop and remove the containers (-v also deletes the build)
+#
+#   mickey 10.37.1.1 --- 10.37.1.254 [to-mickey]        [to-donald] 10.37.3.254 --- 10.37.3.1 donald
+#   minnie 10.37.2.1 --- 10.37.2.254 [to-minnie] daisy
+#
+# The addresses mirror the testbed's 13.37.x.x, in private address space.
+
+name: thesis-local
+
+x-volumes: &volumes
+  - ../..:/thesis             # the repository: code, certificates, container.sh
+  - build:/thesis/build       # the binaries, shared by all containers
+
+x-node: &node
+  image: thesis-local
+  pull_policy: never          # built by the build service
+  init: true                  # reaps exited servers and tcpdumps, so the runner sees them stop
+  cap_add: [NET_ADMIN]        # routes, tc, ethtool
+  volumes: *volumes
+  depends_on:
+    build:
+      condition: service_completed_successfully
+
+services:
+  build:
+    image: thesis-local
+    build: .
+    volumes: *volumes
+    command: ["bash", "/thesis/testbed/local/container.sh", "build"]
+
+  mickey:
+    <<: *node
+    container_name: thesis-mickey
+    hostname: mickey
+    networks:
+      mickey-daisy: { ipv4_address: 10.37.1.1 }
+    command: ["bash", "/thesis/testbed/local/container.sh", "endpoint", "10.37.1.254", "10.37.3.0/24"]
+
+  minnie:
+    <<: *node
+    container_name: thesis-minnie
+    hostname: minnie
+    networks:
+      minnie-daisy: { ipv4_address: 10.37.2.1 }
+    command: ["bash", "/thesis/testbed/local/container.sh", "endpoint", "10.37.2.254", "10.37.3.0/24"]
+
+  daisy:
+    <<: *node
+    container_name: thesis-daisy
+    hostname: daisy
+    sysctls:
+      net.ipv4.ip_forward: 1
+    environment:
+      BOTTLENECK: "100 50 1"  # rate_mbit rtt_ms buffer_bdp at startup ("off" for none); runner.py sets its own per run
+    networks:
+      mickey-daisy: { ipv4_address: 10.37.1.254, interface_name: to-mickey }
+      minnie-daisy: { ipv4_address: 10.37.2.254, interface_name: to-minnie }
+      daisy-donald: { ipv4_address: 10.37.3.254, interface_name: to-donald }
+    command: ["bash", "/thesis/testbed/local/container.sh", "router"]
+
+  donald:
+    <<: *node
+    container_name: thesis-donald
+    hostname: donald
+    networks:
+      daisy-donald: { ipv4_address: 10.37.3.1 }
+    command: ["bash", "/thesis/testbed/local/container.sh", "endpoint", "10.37.3.254", "10.37.1.0/24", "10.37.2.0/24"]
+
+# Docker gives each network a gateway address; .253 keeps .1 and .254 free for the hosts.
+networks:
+  mickey-daisy:
+    ipam: { config: [{ subnet: 10.37.1.0/24, gateway: 10.37.1.253 }] }
+  minnie-daisy:
+    ipam: { config: [{ subnet: 10.37.2.0/24, gateway: 10.37.2.253 }] }
+  daisy-donald:
+    ipam: { config: [{ subnet: 10.37.3.0/24, gateway: 10.37.3.253 }] }
+
+volumes:
+  build:
