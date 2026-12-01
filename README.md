@@ -1,17 +1,17 @@
-# Master thesis - Razvan Stefan 5722446
+# Master thesis - Razvan Stefan
 
-A QUIC congestion control algorithm for short flows, implemented in picoquic.
+A QUIC congestion control algorithm implemented in picoquic.
 
 ## Repository layout
 
 | Folder | Contents |
 |---|---|
 | `thesis/` | LaTeX chapters and bibliography |
-| `research_docs/` | Research notes, design and testbed plans |
+| `research_docs/` | Research notes, design and plans |
 | `picoquic/` | Fork of [picoquic](https://github.com/private-octopus/picoquic) (git submodule, branch `dash`) with the new algorithm |
-| `apps/` | Testbed programs: `wip_server` and `wip_client`, with congestion control logging |
-| `testbed/` | Ansible playbooks and the experiment runner for the 4 servers; `testbed/local/`: the same setup in Docker on one computer; `sim_runner.py`: the same campaigns on the simulator |
-| `sim/` | Spec files for the picoquic simulator. qlogs are written to `sim/qlogs/` and are not tracked |
+| `apps/` | Testbed programs: `wip_server`, `wip_common` and `wip_client`|
+| `testbed/` | Ansible playbooks and the experiment runner for the 4 servers; `testbed/local/`: the same setup on one computer with Docker; `sim_runner.py`: the same campaigns on the simulator |
+| `picoquic_sim/` | Spec files for the picoquic simulator |
 
 ## Getting the code
 
@@ -45,11 +45,11 @@ cmake --build build -j
 | picoquic's demo client/server | `build/picoquic/picoquicdemo` |
 | Binary log converter | `build/picoquic/picolog_t` |
 
-- **Internet access:** the first configure step downloads picotls, the TLS library picoquic depends on.
+
 - **Rebuilding:** after a code change, run only the second command.
 - **Build folder:** `build/` is ignored by the repository's `.gitignore`. Don't run `cmake .` inside `picoquic/`, as picoquic's own README suggests: it builds inside the source tree and makes the submodule look modified.
 - **picoquic's test suite:** add `-Dpicoquic_BUILD_TESTS=ON` to the first command to also build `build/picoquic/picoquic_ct`.
-- **WSL:** building on the Windows file system (`/mnt/c/...`) works but is slower. You can build into your Linux home instead (`-B ~/thesis-build`) and adjust the paths below.
+
 
 To check that the new algorithm is compiled in, run `build/picoquic/picoquicdemo -h`. The line under `-G cc_algo` should end with `wip`.
 
@@ -58,13 +58,12 @@ To check that the new algorithm is compiled in, run `build/picoquic/picoquicdemo
 `pico_sim` runs real picoquic client and server code over a simulated link, in virtual time. Run it from the repository root:
 
 ```sh
-mkdir -p sim/qlogs
-build/picoquic/pico_sim -S picoquic sim/cubic_1MB.txt
-build/picoquic/pico_sim -S picoquic sim/wip_1MB.txt
+mkdir -p picoquic_sim/qlogs
+build/picoquic/pico_sim -S picoquic picoquic_sim/cubic_1MB.txt
+build/picoquic/pico_sim -S picoquic picoquic_sim/wip_1MB.txt
 ```
 
 - **`-S picoquic`:** the path to the picoquic source folder, where the simulator finds its test certificates. The run fails without it, unless you run from inside `picoquic/` with `-S .`.
-- **`-N <n>`:** repeats the run `n` times with different random seeds.
 
 ### Output
 
@@ -84,11 +83,10 @@ Success, 0, 326385, 0, 0, wip_1MB
 
 The completion time is when the main connection finishes, including its closing exchange. For the exact time of the last byte, read the qlog.
 
-Example: a 1 MB download with `data_rate_in_gbps: 0.1`, a 50 ms RTT and a 1 BDP buffer takes 374 ms with `cubic` and 326 ms with `wip`.
 
 ### Spec files
 
-A spec file has one `name: value` per line. Blank lines are allowed, but comments are not: any other line is an error. Example, [sim/wip_1MB.txt](sim/wip_1MB.txt):
+Example spec for picoquic simulator:
 
 ```
 main_cc_algo: wip
@@ -99,7 +97,7 @@ nb_connections: 1
 data_rate_in_gbps: 0.1
 latency: 25000
 queue_delay_max: 50000
-qlog_dir: sim/qlogs
+qlog_dir: picoquic_sim/qlogs
 ```
 
 All times are in microseconds.
@@ -120,9 +118,7 @@ All times are in microseconds.
 | `l4s_max` | Turns on an L4S dual queue with this marking threshold | 0 |
 | `seed_cwin`, `seed_rtt` | Start the server from a remembered window (bytes) and RTT, as on a resumed connection | |
 | `qlog_dir` | Folder for qlogs, relative to where you run `pico_sim`. **It must exist** | none |
-| `link_scenario` | Makes the link change during the run (see below) | none |
 
-`link_scenario` takes either a preset (`black_hole`, `drop_and_back`, `low_and_up`, `wifi_fade`, `wifi_suspension`) or your own phases. Phases are separated by `;`, and the list repeats from the start after the last phase. Each phase is `duration:D<rate down>:U<rate up>:L<latency>:J<jitter>:Q<queue_delay_max>:S<l4s_max>:B<losses per burst>:P<packets between bursts>`, with the duration in microseconds and rates in Gbit/s.
 
 ### Limits of the simulator
 
@@ -132,8 +128,6 @@ All times are in microseconds.
 - Losses come as regular bursts (`B` packets every `P`), not at random.
 - No UDP batching (GSO), no CPU cost and no timer jitter, so pacing is perfect.
 - The run stops when the main connection ends; background connections are cut off.
-
-The simulator is for fast, repeatable development. Results for the thesis come from the testbed.
 
 ### Campaigns on the simulator (`sim_runner.py`)
 
@@ -163,16 +157,6 @@ python3 sim_runner.py run campaigns/smoke.yml campaigns/cold_start.yml   # sever
 
 **Sweeps:** `network.rate_mbit`, `rtt_ms` and `buffer_bdp` may be lists in a campaign for the simulator. Every combination becomes its own campaign, `<name>__<rate>M_<rtt>ms_<bdp>bdp`. The testbed runner only takes single values.
 
-How a campaign becomes a simulation:
-
-| Campaign | `pico_sim` |
-|---|---|
-| `rate_mbit` | `data_rate_in_gbps` = rate / 1000 × 1.024², so the link really runs at `rate_mbit` |
-| `rtt_ms` | `latency` = rtt / 2 in each direction |
-| `buffer_bdp` | `queue_delay_max` = buffer_bdp × rtt (drop-tail), at least 3 packets as on the testbed |
-| `workload` | Each connection is a quicperf scenario with one stream per request: same response sizes, sequential or `parallel`. `gap_ms` only spaces the connections on the time axis, since the simulated network is idle between them anyway |
-| `logging.sample_us`, `logging.qlog` | Sampling of `server_cc.csv`; copy the qlogs into the results |
-| `sim.request_bytes`, `sim.jitter_us` | Optional: request size (default 32) and `pico_sim` jitter (default 0) |
 
 Results go to `results/sim/<campaign>/`, with the same files and columns as on the testbed:
 
@@ -184,32 +168,9 @@ Results go to `results/sim/<campaign>/`, with the same files and columns as on t
 | `<run_id>/server/server_cc.csv` | The columns of `wip_server --cc-log`, from the server's qlog, every `sample_us` |
 | `<run_id>/sim/` | The spec of each connection and the output of `pico_sim` |
 
-- **Folder names:** the folders are `client/` and `server/` instead of host names. The manifest names them (`receiver`, `sender`) on every platform, so an analysis script finds `client_req.csv` at `<run_id>/<manifest receiver>/` everywhere.
-- **Times:** in simulated microseconds. Connections follow each other on one time axis, `gap_ms` apart.
-- **Columns the qlogs don't provide stay empty:** `state`, `rtt_variant_us`, the bandwidth estimates, `spurious_losses` and `slow_start_exited`. `status` is 0, because quicperf has no HTTP status; use `ok`.
-- **Not available:** pcaps, perflogs and the bottleneck drop counter.
-
-**Differences from the testbed.** Expect different numbers, not only a different format:
-- **Application:** quicperf instead of HTTP/3.
-- **Delay and rate:** the delay is split over both directions, and the reverse direction is rate-limited too.
-- **Timing:** there is no processing time, and pacing is perfect.
-
-The last point changes the start of a transfer:
-- **Simulator:** the first ACKs after the handshake arrive perfectly spaced. CUBIC and `wip` raise their window in slow start to half of *peak bandwidth estimate × RTT* (`picoquic_cc_update_target_cwin_estimation`), so the window jumps from 15 KB to about 50 KB one millisecond after the request arrives.
-- **Docker:** this jump doesn't happen, and the first packets are paced at about 3 Mbit/s.
-
-On `smoke` (100 Mbit/s, 50 ms), that makes the simulator's FCTs 15–30% lower:
-
-| Request | Simulator | Docker |
-|---|---|---|
-| 100 KB, wip | 117 ms | 160 ms |
-| 1 MB, cubic | 267 ms | 354 ms |
-
-**Repetitions** differ only slightly: picoquic picks random initial packet numbers, which changes packet sizes by a byte here and there.
-
 ## Testbed programs: `wip_server` and `wip_client`
 
-`wip_server` is an HTTP/3 server that uses one congestion control algorithm, chosen at startup, for every connection. `wip_client` downloads documents from it and records the timing of every request. Both accept the standard picoquic options (the same as `picoquicdemo`; `-h` lists them) plus the long options below. The source is in `apps/`; [apps/README.md](apps/README.md) explains how the code works and which parts of picoquic it uses.
+`wip_server` is an HTTP/3 server that uses one congestion control algorithm, chosen at startup, for every connection. `wip_client` downloads documents from it and records the timing of every request. Both accept the standard picoquic options (the same as `picoquicdemo`; `-h` lists them) plus the long options below. The source is in `apps/`.
 
 ### Quick test on one machine
 
@@ -288,7 +249,7 @@ build/wip_client [options] <server> [port]
 | `bytes_sent`, `packets_sent` | Totals on the path |
 | `packets_lost`, `timer_losses`, `spurious_losses` | Packets declared lost; of those, found by timer, and later found not lost |
 | `slow_start_exited` | 1 once the algorithm has left its initial slow start |
-| `cc_state`, `cc_param` | Algorithm-specific. For `cubic` and `wip`: `cc_state` 0 = slow start, 1 = recovery, 2 = congestion avoidance; `cc_param` = W_max in packets (a huge value until the first congestion event) |
+| `cc_state`, `cc_param` | Algorithm-specific. For `cubic` and `wip`: `cc_state` 0 = slow start, 1 = recovery, 2 = congestion avoidance; `cc_param` = W_max in packets |
 
 **`--req-log` (client).** One row per request:
 
@@ -308,12 +269,12 @@ build/wip_client [options] <server> [port]
 
 The `t_*` columns are µs since the epoch on the client's clock.
 
-**`-F` (both sides).** picoquic's performance log, one line per connection. It includes duration, bytes and Mbps sent and received, packets sent, retransmissions (`retrans.`), spurious retransmissions, final smoothed and minimum RTT, final cwnd, and the algorithm number `ccalgo` (1 = newreno, 2 = cubic, 5 = bbr, 7 = bbr1, 9 = wip). The column names are in the file's first line.
+**`-F` (both sides).** picoquic's performance log, one line per connection. It includes duration, bytes and Mbps sent and received, packets sent, retransmissions (`retrans.`), spurious retransmissions, final smoothed and minimum RTT, final cwnd, and the algorithm number.
 
 **Matching the logs.**
 - **Same ID on both sides:** `cnx_id` is the same on the client and the server for a given connection.
 - **qlog / binlog files:** their names start with it, e.g. `017a0d6ba8cfc77b.5af1.server.qlog`.
-- **`-F` logs:** the `CNX_ID` column shows it with a `0x` prefix.
+- **`-F` logs:** the `CNX_ID` column shows it
 - **Clocks:** durations are always valid. Absolute times from different machines can only be compared if their clocks are synchronized (chrony or PTP).
 
 ## Experiments on the testbed
@@ -335,27 +296,9 @@ The `t_*` columns are µs since the epoch on the client's clock.
 
   The delay never shares a queue with the bottleneck. Every exchange crosses both directions, so the RTT grows by exactly the configured value.
 
-### Reaching the servers from your laptop
-
-You need eduVPN when off campus. With this in `~/.ssh/config`, `ssh donald` goes through both jump hosts:
-
-```
-Host tud-jump
-    HostName student-linux.tudelft.nl
-    User <netid>
-Host lichking
-    HostName lichking.ewi.tudelft.nl
-    User <rack-user>
-    ProxyJump tud-jump
-Host donald
-    HostName 10.10.2.22
-    User <rack-user>
-    ProxyJump lichking
-```
 
 ### One-time setup (on donald)
 
-The university's security rules require Ansible to run from one of the 4 servers, so donald is the control node:
 
 ```sh
 ssh donald
@@ -378,13 +321,6 @@ ansible-playbook site.yml -K                                # -K: your sudo pass
 6. Checks with ping that both senders reach donald through daisy.
 
 Steps 4 and 5 are runtime settings: a reboot undoes them, and running `site.yml` again restores them.
-
-### Two checkouts on donald
-
-| Folder | Purpose |
-|---|---|
-| `~/master-thesis` | Your control checkout: the playbooks, the runner, and `results/` |
-| `~/thesis-deploy` (every host) | The code that runs in the experiments, at `thesis_version`. Ansible manages it; don't edit it |
 
 ### Deploying a new version
 
@@ -456,10 +392,7 @@ This removes the qdiscs, experiment addresses and routes, and the sudoers file, 
 
 [testbed/local/](testbed/local/) runs the same four machines as Docker containers on one computer. It has the same topology, the same bottleneck on daisy and the same programs, and the runner works with it unchanged. Use it to try things out and debug campaigns before using the real testbed. Results for the thesis come from the real testbed: here all containers share one CPU and kernel.
 
-```
-mickey 10.37.1.1 --- 10.37.1.254 [to-mickey]          [to-donald] 10.37.3.254 --- 10.37.3.1 donald
-minnie 10.37.2.1 --- 10.37.2.254 [to-minnie]  daisy
-```
+
 
 | File | Purpose |
 |---|---|
@@ -500,7 +433,7 @@ docker exec thesis-daisy bash /thesis/testbed/local/container.sh shape off
 
 ## Changes to picoquic: the `wip` algorithm
 
-`wip` is a placeholder for the new algorithm. It is a copy of picoquic's CUBIC (`cubic.c`, without the `dcubic` variant) with one change. In slow start, each acknowledged byte adds 3 bytes to the window instead of 1, so the window quadruples every RTT instead of doubling. Its purpose is to check that a new algorithm is registered and actually used.
+`wip` is a placeholder for the new algorithm. It is a copy of picoquic's CUBIC, only change being that slow start quadruples every RTT.
 
 The two main files:
 
@@ -525,8 +458,4 @@ Adding another algorithm takes the same steps:
 4. An entry in `register_all_cc_algorithms.c`, with the list size raised by one.
 5. The `.c` file added to `CMakeLists.txt`.
 
-## Other changes to picoquic
 
-| File | Change |
-|---|---|
-| `picoquic/picoquic/performance_log.c` | Fixes two bugs in the `-F` performance log. Both lost summary lines whenever connections overlapped, which back-to-back test connections always do. (1) When a line was queued, the end-of-queue pointer was not advanced, so each new line replaced the previous one. (2) Lines still queued at shutdown were thrown away; they are now written. picoquic's own performance log tests still pass |
