@@ -1,8 +1,8 @@
 # Cold-start FCT of the baseline algorithms and wip on one network configuration.
-#   python3 runner.py run campaigns/cold_start.yml
+#   python3 runner.py run campaigns/one_connection.yml
 # 4 algorithms x 10 repetitions = 40 runs of 8 sizes x 5 requests each.
 
-name: cold_start_100M_50ms_1bdp
+name: one_connection
 sender: mickey
 
 network:

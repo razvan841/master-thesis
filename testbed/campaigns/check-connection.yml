@@ -1,7 +1,7 @@
 # Quick end-to-end check of the testbed: 2 algorithms x 1 repetition, a few requests.
-#   python3 runner.py run campaigns/smoke.yml
+#   python3 runner.py run campaigns/check-connection.yml
 
-name: smoke
+name: check-connection
 sender: mickey
 
 network:

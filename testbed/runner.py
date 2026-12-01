@@ -9,9 +9,13 @@ network. Test traffic only uses the direct experiment links.
 
 Usage, from the testbed/ folder on donald:
 
-    python3 runner.py check                      can every host be controlled? same code everywhere?
-    python3 runner.py plan campaigns/smoke.yml   list the runs of a campaign, do nothing
-    python3 runner.py run  campaigns/smoke.yml   run the campaign (runs already done are skipped)
+    python3 runner.py check                                 can every host be controlled? same code everywhere?
+    python3 runner.py plan campaigns/check-connection.yml   list the runs of a campaign, do nothing
+    python3 runner.py run  campaigns/check-connection.yml   run the campaign (runs already done are skipped)
+    python3 runner.py run  campaigns/a.yml campaigns/b.yml  several campaigns, one after the other
+
+Each campaign sets one network (rate, RTT, buffer), applied on daisy before each of its runs.
+To measure several networks, queue one campaign per network.
 
 One run = one congestion control algorithm, one repetition:
     1. clean up leftovers of earlier runs
@@ -22,7 +26,7 @@ One run = one congestion control algorithm, one repetition:
     6. check that the run is valid and write manifest.json
 
 The local copy of the testbed in Docker (local/docker-compose.yml) works the same way:
-    python3 runner.py --inventory local/inventory.yml run campaigns/smoke.yml
+    python3 runner.py --inventory local/inventory.yml run campaigns/check-connection.yml
 
 Results, relative to the repository root (results_dir in the inventory, default "results"):
     results/<campaign>/campaign.yml        copy of the campaign file
@@ -68,7 +72,7 @@ CAMPAIGN_DEFAULTS = {
     "seed": 1,
     "cooldown_s": 2,
     "client_timeout_s": 1800,
-    "rtt_tolerance_ms": 1.0,
+    "rtt_tolerance": 0.10,  # measured RTT may differ from network.rtt_ms by this fraction of it
     "workload": {"repeat": 1, "per_cnx": 1, "gap_ms": 0, "parallel": False},
     "logging": {"sample_us": 10000, "pcap": True, "qlog": False},
     "quic": {"no_gso": True},
@@ -408,12 +412,14 @@ def run_one(tb, c, run, out_dir, versions):
         capture_drops[label] = int(m[1]) if m else -1
     server_out = out_dir / sender.name / "server.out"
     bottleneck = bfifo_counters(tc_after[to_receiver])
+    rtt_ms = float(c["network"]["rtt_ms"])
+    rtt_tolerance_ms = float(c["rtt_tolerance"]) * rtt_ms
 
     checks = {
         "client_exit_ok": manifest.get("client_exit_code") == 0,
         "all_requests_ok": len(ok_rows) == expected,
         "server_clean_exit": server_out.exists() and "Server exit, ret = 0" in server_out.read_text(),
-        "rtt_as_configured": abs(manifest["ping_ms"]["avg"] - float(c["network"]["rtt_ms"])) <= float(c["rtt_tolerance_ms"]),
+        "rtt_as_configured": abs(manifest["ping_ms"]["avg"] - rtt_ms) <= rtt_tolerance_ms,
         "no_udp_socket_drops": all(v == 0 for d in udp_errors.values() for v in d.values()),
         "no_capture_drops": all(v == 0 for v in capture_drops.values()),
         "bottleneck_configured": bottleneck is not None,
@@ -422,6 +428,7 @@ def run_one(tb, c, run, out_dir, versions):
         "requests_expected": expected,
         "requests_ok": len(ok_rows),
         "median_fct_ms": round(statistics.median(int(r["fct_req_us"]) for r in ok_rows) / 1000, 3) if ok_rows else None,
+        "rtt_tolerance_ms": round(rtt_tolerance_ms, 3),
         "udp_error_deltas": udp_errors,
         "capture_drops": capture_drops,
         "bottleneck_counters": bottleneck,
@@ -474,14 +481,38 @@ def cmd_check(args):
     return 1 if problems else 0
 
 
+def load_campaigns(tb, paths, inventory_path):
+    """Load and check every campaign before anything runs, so that a mistake in the
+    last file does not stop a long queue halfway."""
+    campaigns, names = [], {}
+    for path in paths:
+        c = load_campaign(path)
+        if c["sender"] not in tb.senders:
+            sys.exit(f"{path}: sender '{c['sender']}' is not in the senders group of {inventory_path}")
+        lists = [k for k in ("rate_mbit", "rtt_ms", "buffer_bdp") if isinstance(c["network"][k], list)]
+        if lists:
+            sys.exit(f"{path}: network.{lists[0]} is a list. Sweeps only work with sim_runner.py; "
+                     f"on the testbed, write one campaign per network.")
+        if c["name"] in names:
+            sys.exit(f"{path} and {names[c['name']]} have the same name '{c['name']}': "
+                     f"their results would go to the same folder")
+        names[c["name"]] = path
+        campaigns.append((path, c))
+    return campaigns
+
+
 def cmd_plan(args):
     tb = Testbed(args.inventory)
-    c = load_campaign(args.campaign)
-    runs = plan_runs(c)
-    print(f"Campaign {c['name']}: {len(runs)} runs, sender {c['sender']}, network {c['network']}")
-    for r in runs:
-        done = (tb.results_dir / c["name"] / r["run_id"] / "manifest.json").exists()
-        print(f"  {r['run_id']}{'   (done)' if done else ''}")
+    total = 0
+    for _, c in load_campaigns(tb, args.campaigns, args.inventory):
+        runs = plan_runs(c)
+        total += len(runs)
+        print(f"Campaign {c['name']}: {len(runs)} runs, sender {c['sender']}, network {c['network']}")
+        for r in runs:
+            done = (tb.results_dir / c["name"] / r["run_id"] / "manifest.json").exists()
+            print(f"  {r['run_id']}{'   (done)' if done else ''}")
+    if len(args.campaigns) > 1:
+        print(f"{len(args.campaigns)} campaigns, {total} runs in total")
     return 0
 
 
@@ -500,57 +531,72 @@ def append_runs_csv(path, m):
         })
 
 
-def cmd_run(args):
-    tb = Testbed(args.inventory)
-    c = load_campaign(args.campaign)
-    if c["sender"] not in tb.senders:
-        sys.exit(f"sender '{c['sender']}' is not in the senders group of {args.inventory}")
+def run_campaign(tb, path, c, versions, rerun_invalid):
+    """Run the runs of one campaign that are not done yet. Returns (runs done, invalid)."""
     camp_dir = tb.results_dir / c["name"]
     camp_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy(path, camp_dir / "campaign.yml")
+    (camp_dir / "testbed.json").write_text(json.dumps(
+        {"versions": versions, "inventory_vars": tb.vars, "runner_commit": runner_version()}, indent=2))
 
+    runs = plan_runs(c)
+    log(f"Campaign {c['name']}: {len(runs)} runs, network {c['network']}")
+    nb_done = nb_invalid = 0
+    for i, run in enumerate(runs):
+        out_dir = camp_dir / run["run_id"]
+        manifest_path = out_dir / "manifest.json"
+        if manifest_path.exists():
+            old = json.loads(manifest_path.read_text())
+            if old.get("valid") or not rerun_invalid:
+                continue
+        if out_dir.exists():
+            # An invalid run that is redone, or a run interrupted before its manifest was written.
+            shutil.rmtree(out_dir)
+        log(f"run {i + 1}/{len(runs)}: {run['run_id']}")
+        out_dir.mkdir(parents=True)
+        try:
+            m = run_one(tb, c, run, out_dir, versions)
+        except RuntimeError as e:
+            log(f"  ERROR: {e}")
+            m = {**run, "campaign": c["name"], "status": "error", "valid": False, "error": str(e).splitlines()[0]}
+            cleanup(tb)
+        manifest_path.write_text(json.dumps(m, indent=2))
+        append_runs_csv(camp_dir / "runs.csv", m)
+        nb_done += 1
+        nb_invalid += 0 if m["valid"] else 1
+        failed = [k for k, v in (m.get("checks") or {}).items() if not v]
+        log(f"  {'valid' if m['valid'] else 'INVALID'}: {m.get('requests_ok')}/{m.get('requests_expected')} requests, "
+            f"median FCT {m.get('median_fct_ms')} ms" + (f", failed: {' '.join(failed)}" if failed else ""))
+        time.sleep(c["cooldown_s"])
+    log(f"Campaign {c['name']}: {nb_done} runs this time, {nb_invalid} invalid. Results in {camp_dir}")
+    return nb_done, nb_invalid
+
+
+def cmd_run(args):
+    tb = Testbed(args.inventory)
+    campaigns = load_campaigns(tb, args.campaigns, args.inventory)
+
+    # One check for the whole queue: the campaigns run one after the other on the same hosts.
     versions, problems = preflight(tb)
     if problems:
         for p in problems:
             log(f"PROBLEM: {p}")
         sys.exit("Fix the problems above first (python3 runner.py check).")
-    shutil.copy(args.campaign, camp_dir / "campaign.yml")
-    (camp_dir / "testbed.json").write_text(json.dumps(
-        {"versions": versions, "inventory_vars": tb.vars, "runner_commit": runner_version()}, indent=2))
 
-    runs = plan_runs(c)
     nb_done = nb_invalid = 0
     try:
-        for i, run in enumerate(runs):
-            out_dir = camp_dir / run["run_id"]
-            manifest_path = out_dir / "manifest.json"
-            if manifest_path.exists():
-                old = json.loads(manifest_path.read_text())
-                if old.get("valid") or not args.rerun_invalid:
-                    continue
-            if out_dir.exists():
-                # An invalid run that is redone, or a run interrupted before its manifest was written.
-                shutil.rmtree(out_dir)
-            log(f"run {i + 1}/{len(runs)}: {run['run_id']}")
-            out_dir.mkdir(parents=True)
-            try:
-                m = run_one(tb, c, run, out_dir, versions)
-            except RuntimeError as e:
-                log(f"  ERROR: {e}")
-                m = {**run, "campaign": c["name"], "status": "error", "valid": False, "error": str(e).splitlines()[0]}
-                cleanup(tb)
-            manifest_path.write_text(json.dumps(m, indent=2))
-            append_runs_csv(camp_dir / "runs.csv", m)
-            nb_done += 1
-            nb_invalid += 0 if m["valid"] else 1
-            failed = [k for k, v in (m.get("checks") or {}).items() if not v]
-            log(f"  {'valid' if m['valid'] else 'INVALID'}: {m.get('requests_ok')}/{m.get('requests_expected')} requests, "
-                f"median FCT {m.get('median_fct_ms')} ms" + (f", failed: {' '.join(failed)}" if failed else ""))
-            time.sleep(c["cooldown_s"])
+        for k, (path, c) in enumerate(campaigns):
+            if len(campaigns) > 1:
+                log(f"=== campaign {k + 1}/{len(campaigns)}: {path}")
+            done, invalid = run_campaign(tb, path, c, versions, args.rerun_invalid)
+            nb_done += done
+            nb_invalid += invalid
     except KeyboardInterrupt:
-        log("Interrupted: stopping servers and captures.")
+        log("Interrupted: stopping servers and captures. Running the same command again continues where it stopped.")
         cleanup(tb)
         return 130
-    log(f"Campaign {c['name']}: {nb_done} runs this time, {nb_invalid} invalid. Results in {camp_dir}")
+    if len(campaigns) > 1:
+        log(f"All {len(campaigns)} campaigns: {nb_done} runs this time, {nb_invalid} invalid.")
     return 1 if nb_invalid else 0
 
 
@@ -559,10 +605,10 @@ def main():
     ap.add_argument("--inventory", default=str(TESTBED_DIR / "inventory.yml"))
     sub = ap.add_subparsers(dest="command")
     sub.add_parser("check", help="check that every host can be controlled")
-    p_plan = sub.add_parser("plan", help="list the runs of a campaign")
-    p_plan.add_argument("campaign")
-    p_run = sub.add_parser("run", help="run a campaign")
-    p_run.add_argument("campaign")
+    p_plan = sub.add_parser("plan", help="list the runs of one or more campaigns")
+    p_plan.add_argument("campaigns", nargs="+")
+    p_run = sub.add_parser("run", help="run one or more campaigns, one after the other")
+    p_run.add_argument("campaigns", nargs="+")
     p_run.add_argument("--rerun-invalid", action="store_true", help="run again the runs marked invalid")
     args = ap.parse_args()
     if args.command == "check":

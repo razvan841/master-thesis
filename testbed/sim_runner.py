@@ -9,13 +9,13 @@ bottleneck link. Simulations are fast and run in parallel.
 
 Usage, from testbed/, wherever pico_sim runs (Linux, WSL, or Docker: local/docker-compose.yml):
 
-    python3 sim_runner.py plan campaigns/smoke.yml                   list the runs, do nothing
-    python3 sim_runner.py run  campaigns/smoke.yml [more.yml ...]     run them (runs already done are skipped)
+    python3 sim_runner.py plan campaigns/check-connection.yml                 list the runs, do nothing
+    python3 sim_runner.py run  campaigns/check-connection.yml [more.yml ...]  run them (runs already done are skipped)
         --jobs N            simulations in parallel (default: number of CPUs)
         --repetitions N     override the campaign's repetitions
         --rerun-invalid     run again the runs marked invalid
 
-    In Docker:  cd local && docker compose run --rm sim run campaigns/smoke.yml
+    In Docker:  cd local && docker compose run --rm sim run campaigns/check-connection.yml
 
 Sweeps: network.rate_mbit, rtt_ms and buffer_bdp may be lists. Every combination becomes its
 own campaign, named <name>__<rate>M_<rtt>ms_<bdp>bdp.

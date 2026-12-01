@@ -139,13 +139,13 @@ In Docker, where `pico_sim` comes from the shared build:
 ```sh
 cd testbed/local
 docker compose build                                    # once, after a change to the Dockerfile
-docker compose run --rm sim run campaigns/cold_start.yml
-docker compose run --rm sim plan campaigns/cold_start.yml
+docker compose run --rm sim run campaigns/one_connection.yml
+docker compose run --rm sim plan campaigns/one_connection.yml
 ```
 On Linux or WSL, after building (`build/picoquic/pico_sim`):
 ```sh
 cd testbed
-python3 sim_runner.py run campaigns/smoke.yml campaigns/cold_start.yml   # several campaigns at once
+python3 sim_runner.py run campaigns/check-connection.yml campaigns/one_connection.yml   # several campaigns at once
 ```
 | Option | Meaning |
 |---|---|
@@ -337,14 +337,21 @@ Hosts whose version changed rebuild automatically; the others are left alone. Yo
 
 ```sh
 cd ~/master-thesis/testbed
-python3 runner.py check                          # SSH, sudo, same code on all hosts, experiment paths
-python3 runner.py plan campaigns/smoke.yml       # list the runs
-python3 runner.py run  campaigns/smoke.yml       # run them
+python3 runner.py check                                 # SSH, sudo, same code on all hosts, experiment paths
+python3 runner.py plan campaigns/check-connection.yml   # list the runs
+python3 runner.py run  campaigns/check-connection.yml   # run them
+python3 runner.py run  campaigns/one_connection.yml campaigns/other.yml   # several campaigns, one after the other
 ```
+
+With several campaigns:
+- **Checked first:** all the files are checked before anything starts: missing fields, unknown sender, two campaigns with the same name.
+- **One preflight:** the preflight check runs once for the whole queue.
+- **Order:** the campaigns run in the order given.
+- **Interruptions:** Ctrl-C stops the whole queue. The same command continues where it stopped, skipping the runs that are already done.
 
 A campaign file ([testbed/campaigns/](testbed/campaigns/)) sets:
 - **`sender`:** which sender runs the server.
-- **`network`:** `rate_mbit`, `rtt_ms`, and `buffer_bdp` (buffer in multiples of the BDP).
+- **`network`:** `rate_mbit`, `rtt_ms`, and `buffer_bdp` (buffer in multiples of the BDP). The runner applies them on daisy before each run of the campaign, so **one campaign is one network configuration**. To measure several networks, write one campaign per network, with different names, and queue them. List values (sweeps) only work with [`sim_runner.py`](#campaigns-on-the-simulator-sim_runnerpy).
 - **`algorithms` and `repetitions`.**
 - **`workload`:** passed to `wip_client`: `sizes`, `repeat`, `per_cnx`, `gap_ms`.
 - **`logging`:** the CC sampling interval, pcaps on daisy, qlogs.
@@ -373,7 +380,7 @@ Results go to `~/master-thesis/results/<campaign>/` (not tracked by git):
 A run is **valid** only if all of these hold:
 - the client exited cleanly and every request succeeded;
 - the server stopped cleanly;
-- the measured RTT matches the campaign within 1 ms;
+- the measured RTT (average of 5 pings) is within 10% of the campaign's `rtt_ms`; a campaign can change this with `rtt_tolerance: <fraction>`;
 - no UDP socket buffer drops on the endpoints;
 - no packets dropped by the captures;
 - the bottleneck qdisc was in place.
@@ -418,7 +425,7 @@ Running a campaign:
 ```sh
 cd testbed
 python3 runner.py --inventory local/inventory.yml check
-python3 runner.py --inventory local/inventory.yml run campaigns/smoke.yml
+python3 runner.py --inventory local/inventory.yml run campaigns/check-connection.yml
 ```
 Results go to `results/local/<campaign>/` (`results_dir` in the inventory), separate from the testbed's results.
 

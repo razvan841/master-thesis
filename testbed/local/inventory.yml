@@ -1,7 +1,7 @@
 # The local testbed (docker-compose.yml in this folder), for runner.py:
 #
 #   python3 runner.py --inventory local/inventory.yml check
-#   python3 runner.py --inventory local/inventory.yml run campaigns/smoke.yml
+#   python3 runner.py --inventory local/inventory.yml run campaigns/check-connection.yml
 #
 # Same structure as ../inventory.yml. The runner reaches the containers with
 # "docker exec" (ansible_connection: docker; ansible_host is the container name).

@@ -6,7 +6,7 @@
 #   docker compose up -d              build the code, start the containers (100 Mbit/s, +50 ms RTT)
 #   docker compose run --rm build     rebuild after changing the code
 #   docker compose down               stop and remove the containers (-v also deletes the build)
-#   docker compose run --rm sim run campaigns/smoke.yml     campaigns on pico_sim (../sim_runner.py)
+#   docker compose run --rm sim run campaigns/check-connection.yml   campaigns on pico_sim (../sim_runner.py)
 #   docker compose build              rebuild the image after changing the Dockerfile
 #
 #   mickey 10.37.1.1 --- 10.37.1.254 [to-mickey]        [to-donald] 10.37.3.254 --- 10.37.3.1 donald
@@ -76,7 +76,7 @@ services:
     command: ["bash", "/thesis/testbed/local/container.sh", "endpoint", "10.37.3.254", "10.37.1.0/24", "10.37.2.0/24"]
 
   # Campaigns on the picoquic simulator, not part of "up":
-  #   docker compose run --rm sim run campaigns/smoke.yml
+  #   docker compose run --rm sim run campaigns/check-connection.yml
   sim:
     image: thesis-local
     pull_policy: never
