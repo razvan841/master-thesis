@@ -25,6 +25,10 @@ One run = one congestion control algorithm, one repetition:
     5. stop the server and the captures, copy every file to donald
     6. check that the run is valid and write manifest.json
 
+Start it inside tmux, so that it keeps running if the SSH connection to donald breaks:
+    tmux new -s exp          then run the runner; Ctrl-b d detaches
+    tmux attach -t exp       after reconnecting
+
 The local copy of the testbed in Docker (local/docker-compose.yml) works the same way:
     python3 runner.py --inventory local/inventory.yml run campaigns/check-connection.yml
 

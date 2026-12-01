@@ -34,6 +34,7 @@
           - tcpdump
           - iputils-ping
           - python3-yaml
+          - tmux              # keeps the runner going when the SSH connection to donald breaks
         state: present
         update_cache: true
         cache_valid_time: 3600

@@ -302,7 +302,7 @@ The `t_*` columns are µs since the epoch on the client's clock.
 
 ```sh
 ssh donald
-sudo apt update && sudo apt install -y ansible git python3-yaml
+sudo apt update && sudo apt install -y ansible git python3-yaml tmux
 git clone https://github.com/razvan841/master-thesis.git ~/master-thesis
 ssh-keygen -t ed25519                                       # Enter for the defaults
 for h in 10.10.2.37 10.10.2.36 10.10.2.5; do ssh-copy-id $h; done
@@ -334,6 +334,14 @@ Steps 4 and 5 are runtime settings: a reboot undoes them, and running `site.yml`
 Hosts whose version changed rebuild automatically; the others are left alone. You can also set `thesis_version` in `inventory.yml` instead of passing `-e`.
 
 ### Running experiments
+
+**Start the runner inside tmux.** If your SSH connection to donald breaks, a runner started directly in the SSH session is killed along with it. Inside tmux it keeps going, and you reattach after reconnecting:
+
+```sh
+tmux new -s exp          # a tmux session called "exp"; start the runner in it
+                         # Ctrl-b d detaches; the runner keeps going
+tmux attach -t exp       # after reconnecting: back to the runner's output
+```
 
 ```sh
 cd ~/master-thesis/testbed
