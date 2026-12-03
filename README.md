@@ -350,7 +350,10 @@ python3 runner.py check                                 # SSH, sudo, same code o
 python3 runner.py plan campaigns/check-connection.yml   # list the runs
 python3 runner.py run  campaigns/check-connection.yml   # run them
 python3 runner.py run  campaigns/one_connection.yml campaigns/other.yml   # several campaigns, one after the other
+python3 runner.py run  campaigns/rtt_rate               # every campaign (*.yml) directly in a folder
 ```
+
+[testbed/campaigns/rtt_rate/](testbed/campaigns/rtt_rate/) holds 25 campaigns: every combination of 10, 20, 50, 100 and 200 Mbit/s with 10, 20, 50, 100 and 200 ms RTT, all with a 1 BDP buffer.
 
 With several campaigns:
 - **Checked first:** all the files are checked before anything starts: missing fields, unknown sender, two campaigns with the same name.

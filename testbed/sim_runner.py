@@ -58,7 +58,7 @@ from pathlib import Path
 
 import yaml
 
-from runner import REPO_DIR, append_runs_csv, load_campaign, log, plan_runs, runner_version, utc_now
+from runner import REPO_DIR, append_runs_csv, expand_campaigns, load_campaign, log, plan_runs, runner_version, utc_now
 
 RESULTS_DIR = REPO_DIR / "results" / "sim"
 DEFAULT_PICO_SIM = REPO_DIR / "build" / "picoquic" / "pico_sim"
@@ -382,7 +382,7 @@ def git_commit(path):
 def load_variants(paths, repetitions=None):
     """(campaign file, campaign, as in the file?) for every campaign and every sweep combination."""
     variants = []
-    for path in paths:
+    for path in expand_campaigns(paths):
         c = load_campaign(path)
         for v in network_variants(c):
             if repetitions is not None:

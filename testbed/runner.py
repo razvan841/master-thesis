@@ -13,6 +13,7 @@ Usage, from the testbed/ folder on donald:
     python3 runner.py plan campaigns/check-connection.yml   list the runs of a campaign, do nothing
     python3 runner.py run  campaigns/check-connection.yml   run the campaign (runs already done are skipped)
     python3 runner.py run  campaigns/a.yml campaigns/b.yml  several campaigns, one after the other
+    python3 runner.py run  campaigns/rtt_rate               every campaign (*.yml) directly in a folder
 
 Each campaign sets one network (rate, RTT, buffer), applied on daisy before each of its runs.
 To measure several networks, queue one campaign per network.
@@ -224,9 +225,11 @@ def bottleneck_commands(tb, net):
     to_receiver = tb.router_dev_to(tb.receiver.name)
     to_senders = [tb.router_dev_to(s) for s in tb.senders]
     cmds = [f"sudo -n tc qdisc del dev {d} root 2>/dev/null || true" for d in [to_receiver] + to_senders]
+    # burst: one packet. With more, the start of every flow passes at the speed of the real
+    # link: with 15 KB, small flows at 10 Mbit/s finished faster than the rate allows.
     cmds += [
         f"sudo -n tc qdisc add dev {to_receiver} root handle 1: htb default 10",
-        f"sudo -n tc class add dev {to_receiver} parent 1: classid 1:10 htb rate {rate:g}mbit ceil {rate:g}mbit burst 15k cburst 15k",
+        f"sudo -n tc class add dev {to_receiver} parent 1: classid 1:10 htb rate {rate:g}mbit ceil {rate:g}mbit burst 1600b cburst 1600b",
         f"sudo -n tc qdisc add dev {to_receiver} parent 1:10 handle 10: bfifo limit {buffer_bytes}",
     ]
     cmds += [f"sudo -n tc qdisc add dev {d} root netem delay {rtt:g}ms limit 100000" for d in to_senders]
@@ -485,11 +488,27 @@ def cmd_check(args):
     return 1 if problems else 0
 
 
+def expand_campaigns(paths):
+    """Replace every folder by the campaign files (*.yml) directly in it, in alphabetical order."""
+    files = []
+    for path in map(Path, paths):
+        if path.is_dir():
+            found = sorted(path.glob("*.yml"))
+            if not found:
+                sys.exit(f"{path}: no campaign files (*.yml) in this folder")
+            files += found
+        elif path.is_file():
+            files.append(path)
+        else:
+            sys.exit(f"{path}: no such file or folder")
+    return files
+
+
 def load_campaigns(tb, paths, inventory_path):
     """Load and check every campaign before anything runs, so that a mistake in the
     last file does not stop a long queue halfway."""
     campaigns, names = [], {}
-    for path in paths:
+    for path in expand_campaigns(paths):
         c = load_campaign(path)
         if c["sender"] not in tb.senders:
             sys.exit(f"{path}: sender '{c['sender']}' is not in the senders group of {inventory_path}")
@@ -508,15 +527,16 @@ def load_campaigns(tb, paths, inventory_path):
 def cmd_plan(args):
     tb = Testbed(args.inventory)
     total = 0
-    for _, c in load_campaigns(tb, args.campaigns, args.inventory):
+    campaigns = load_campaigns(tb, args.campaigns, args.inventory)
+    for _, c in campaigns:
         runs = plan_runs(c)
         total += len(runs)
         print(f"Campaign {c['name']}: {len(runs)} runs, sender {c['sender']}, network {c['network']}")
         for r in runs:
             done = (tb.results_dir / c["name"] / r["run_id"] / "manifest.json").exists()
             print(f"  {r['run_id']}{'   (done)' if done else ''}")
-    if len(args.campaigns) > 1:
-        print(f"{len(args.campaigns)} campaigns, {total} runs in total")
+    if len(campaigns) > 1:
+        print(f"{len(campaigns)} campaigns, {total} runs in total")
     return 0
 
 
@@ -610,9 +630,9 @@ def main():
     sub = ap.add_subparsers(dest="command")
     sub.add_parser("check", help="check that every host can be controlled")
     p_plan = sub.add_parser("plan", help="list the runs of one or more campaigns")
-    p_plan.add_argument("campaigns", nargs="+")
+    p_plan.add_argument("campaigns", nargs="+", help="campaign files, or folders of campaign files")
     p_run = sub.add_parser("run", help="run one or more campaigns, one after the other")
-    p_run.add_argument("campaigns", nargs="+")
+    p_run.add_argument("campaigns", nargs="+", help="campaign files, or folders of campaign files")
     p_run.add_argument("--rerun-invalid", action="store_true", help="run again the runs marked invalid")
     args = ap.parse_args()
     if args.command == "check":
