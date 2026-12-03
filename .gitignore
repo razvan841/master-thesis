@@ -29,6 +29,9 @@ _minted*/
 # Experiment data: raw results stay on disk, not in git
 # ---------------------------------------------------------------------------
 /results/
+# Results copied from the servers, and the usernames testbed/pull_results.sh remembers
+/server_results/
+/testbed/.server_login
 /logs/
 *.pcap
 *.pcapng
