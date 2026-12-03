@@ -28,7 +28,7 @@ shape() {
     local rate=$1 rtt=$2 bdp=$3 buffer
     buffer=$(awk -v r="$rate" -v t="$rtt" -v b="$bdp" 'BEGIN { x = int(r * 125 * t * b); if (x < 4542) x = 4542; print x }')
     tc qdisc add dev to-donald root handle 1: htb default 10
-    tc class add dev to-donald parent 1: classid 1:10 htb rate "${rate}mbit" ceil "${rate}mbit" burst 15k cburst 15k
+    tc class add dev to-donald parent 1: classid 1:10 htb rate "${rate}mbit" ceil "${rate}mbit" burst 1600b cburst 1600b
     tc qdisc add dev to-donald parent 1:10 handle 10: bfifo limit "$buffer"
     for dev in to-mickey to-minnie; do
         tc qdisc add dev "$dev" root netem delay "${rtt}ms" limit 100000

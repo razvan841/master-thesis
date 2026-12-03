@@ -1,0 +1,32 @@
+# Cold-start FCT at 50 Mbit/s and 50 ms RTT. One of the 25 campaigns in this folder:
+#   python3 runner.py run campaigns/rtt_rate
+# 6 algorithms x 3 repetitions = 18 runs of 10 sizes x 2 requests each.
+
+name: rtt_rate_050M_050ms
+sender: mickey
+
+network:
+  rate_mbit: 50
+  rtt_ms: 50
+  buffer_bdp: 1.0
+
+algorithms: [newreno, cubic, bbr, wip, bbr1, fast]
+repetitions: 3
+seed: 1               # fixes the random order of the algorithms in each block
+
+workload:
+  sizes: [10000, 20000, 50000, 100000, 250000, 500000, 1000000, 2000000, 3000000, 5000000]
+  repeat: 2
+  per_cnx: 1
+  gap_ms: 1000
+
+logging:
+  sample_us: 5000
+  pcap: true
+  qlog: false
+
+pinning:
+  server_cpu: 2       # taskset core for wip_server on the sender
+  client_cpu: 2       # taskset core for wip_client on the receiver
+
+cooldown_s: 5
