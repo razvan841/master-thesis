@@ -6,7 +6,7 @@
 # What it does, on every host unless noted:
 #   1. installs build tools and network utilities (apt)
 #   2. checks out the thesis repo at thesis_version (picoquic follows through the
-#      submodule) into deploy_dir, and builds it if the version changed
+#      submodule) into deploy_dir, and builds what is not up to date
 #   3. lets the runner use tc, tcpdump and pkill with "sudo -n" (sudoers file)
 #   4. runtime tuning: larger UDP socket buffers, performance CPU governor
 #   5. experiment network: addresses, routes, offloads off; IP forwarding on daisy
@@ -56,20 +56,19 @@
         recursive: true
       register: repo
 
-    - name: Is the code already built?
-      ansible.builtin.stat:
-        path: "{{ deploy_dir }}/build/wip_server"
-      register: built
-
+    # Always runs, also when the version did not change: an earlier build may have failed
+    # or been interrupted. It takes seconds when everything is up to date.
     - name: Build picoquic, wip_server, wip_client and pico_sim (logs in deploy_dir/build/*.log)
       ansible.builtin.shell: |
         set -e
         mkdir -p build
         cmake -S apps -B build -DCMAKE_BUILD_TYPE=Release -DPICOQUIC_FETCH_PTLS=ON > build/configure.log 2>&1
         cmake --build build -j "$(nproc)" > build/build.log 2>&1
+        if grep -qE 'Building|Linking' build/build.log; then echo compiled; fi
       args:
         chdir: "{{ deploy_dir }}"
-      when: repo.changed or not built.stat.exists
+      register: build
+      changed_when: "'compiled' in build.stdout"
 
     - name: Deployed version
       ansible.builtin.debug:

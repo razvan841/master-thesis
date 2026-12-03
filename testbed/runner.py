@@ -102,7 +102,7 @@ class Host:
         self.name = name
         self.v = hvars
         self.addr = hvars.get("ansible_host", name)
-        connection = hvars.get("ansible_connection", "ssh")
+        connection = hvars.get("runner_connection") or hvars.get("ansible_connection", "ssh")
         self.local = connection == "local"
         # Local testbed (local/docker-compose.yml): ansible_host is the container name.
         self.docker = connection in ("docker", "community.docker.docker")
@@ -162,7 +162,7 @@ class Testbed:
         self.router = next(iter(routers.values()))
         self.receiver = next(iter(receivers.values()))
         if not (self.receiver.local or self.receiver.docker):
-            sys.exit("inventory.yml: the receiver must be this machine (ansible_connection: local) "
+            sys.exit("inventory.yml: the receiver must be this machine (runner_connection: local) "
                      "or a container (ansible_connection: docker)")
         self.hosts = dict(self.senders)
         self.hosts[self.router.name] = self.router

@@ -45,7 +45,9 @@ all:
       hosts:
         donald:
           ansible_host: 10.10.2.22
-          ansible_connection: local # Ansible and runner.py run on donald
+          # Ansible and runner.py run on donald. The runner runs its commands directly; Ansible
+          # uses SSH here too, because sudo hangs when Ansible runs it directly on this machine.
+          runner_connection: local
           exp_dev: enp101s0f3
           exp_ip: 13.37.3.1
           router_ip: 13.37.3.254
