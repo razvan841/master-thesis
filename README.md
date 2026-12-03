@@ -12,6 +12,7 @@ A QUIC congestion control algorithm implemented in picoquic.
 | `apps/` | Testbed programs: `wip_server`, `wip_common` and `wip_client`|
 | `testbed/` | Ansible playbooks and the experiment runner for the 4 servers; `testbed/local/`: the same setup on one computer with Docker; `sim_runner.py`: the same campaigns on the simulator |
 | `picoquic_sim/` | Spec files for the picoquic simulator |
+| `analysis/` | Python scripts that plot the results |
 
 ## Getting the code
 
@@ -305,7 +306,7 @@ ssh donald
 sudo apt update && sudo apt install -y ansible git python3-yaml tmux
 git clone https://github.com/razvan841/master-thesis.git ~/master-thesis
 ssh-keygen -t ed25519                                       # Enter for the defaults
-for h in 10.10.2.37 10.10.2.36 10.10.2.5; do ssh-copy-id $h; done
+for h in 10.10.2.37 10.10.2.36 10.10.2.5 10.10.2.22; do ssh-copy-id $h; done   # donald itself too
 cd ~/master-thesis/testbed
 ansible-playbook site.yml -K                                # -K: your sudo password, asked once
 ```
@@ -324,14 +325,14 @@ Steps 4 and 5 are runtime settings: a reboot undoes them, and running `site.yml`
 
 ### Deploying a new version
 
-1. On your laptop, commit and push: the picoquic fork's `dash` branch, then the thesis repo with the updated submodule.
+1. Commit and push the picoquic fork's `dash` branch, then the thesis repo with the updated submodule.
 2. On donald:
    ```sh
    cd ~/master-thesis && git pull
    cd testbed && ansible-playbook site.yml -K -e thesis_version=<commit or branch>
    ```
 
-Hosts whose version changed rebuild automatically; the others are left alone. You can also set `thesis_version` in `inventory.yml` instead of passing `-e`.
+Every host compiles what is out of date, also after a failed or interrupted build. You can also set `thesis_version` in `inventory.yml` instead of passing `-e`.
 
 ### Running experiments
 
@@ -445,6 +446,30 @@ docker exec thesis-mickey pkill wip_server
 docker exec thesis-daisy bash /thesis/testbed/local/container.sh shape 20 100 0.5   # 20 Mbit/s, +100 ms, 0.5 BDP
 docker exec thesis-daisy bash /thesis/testbed/local/container.sh shape off
 ```
+
+## Plotting the results
+
+[analysis/plot_campaign.py](analysis/plot_campaign.py) compares the congestion control algorithms of one campaign. It reads results of the testbed, of Docker and of the simulator.
+
+```sh
+cd analysis
+pip install -r requirements.txt                       # once
+python plot_campaign.py ../results/one_connection     # plots go to ../results/one_connection/plots/
+```
+
+It uses only valid runs and successful requests. `python plot_campaign.py -h` lists the options.
+
+| Plot | Shows |
+|---|---|
+| `fct_vs_size` | Median FCT for every flow size |
+| `fct_vs_baseline` | The same, in % faster or slower than `cubic` (`--baseline`) |
+| `fct_p95` | The slow flows: 95th percentile of the FCT |
+| `fct_cdf` | The whole FCT distribution, one panel per flow size |
+| `goodput_vs_size` | Flow size / FCT, compared with the bottleneck rate |
+| `loss_vs_size` | Packets the sender counted as lost |
+| `queue_vs_size` | Highest minus lowest RTT of a connection. It also includes timing noise, so small values are not a real queue |
+| `cwnd_over_time` | Congestion window of the largest flow (`--cwnd-size`) |
+| `summary.csv` | The numbers behind the plots |
 
 ## Changes to picoquic: the `wip` algorithm
 
