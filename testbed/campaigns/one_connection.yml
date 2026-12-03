@@ -1,6 +1,6 @@
 # Cold-start FCT of the baseline algorithms and wip on one network configuration.
 #   python3 runner.py run campaigns/one_connection.yml
-# 4 algorithms x 10 repetitions = 40 runs of 8 sizes x 5 requests each.
+# 3 algorithms x 3 repetitions = 9 runs of 7 sizes x 2 requests each.
 
 name: one_connection
 sender: mickey
@@ -10,13 +10,13 @@ network:
   rtt_ms: 50
   buffer_bdp: 1.0
 
-algorithms: [newreno, cubic, bbr, wip]
-repetitions: 10
+algorithms: [cubic, bbr, wip]
+repetitions: 3
 seed: 1               # fixes the random order of the algorithms in each block
 
 workload:
-  sizes: [10000, 50000, 100000, 250000, 500000, 1000000, 2000000, 5000000]
-  repeat: 5
+  sizes: [10000, 50000, 100000, 250000, 500000, 1000000, 2000000]
+  repeat: 2
   per_cnx: 1
   gap_ms: 1000
 
