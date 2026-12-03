@@ -8,7 +8,7 @@ The folder is a campaign folder written by testbed/runner.py or testbed/sim_runn
 (it contains <run_id>/manifest.json). A folder with several campaigns also works:
 every campaign in it is plotted separately.
 
-The plots and the numbers behind them go to <folder>/plots/:
+The plots (PNG) and the numbers behind them go to <folder>/plots/:
     fct_vs_size        median flow completion time (FCT) for every flow size
     fct_vs_baseline    the same, in % faster or slower than one algorithm (default cubic)
     fct_p95            the slow flows: 95th percentile of the FCT
@@ -53,7 +53,6 @@ plt.rcParams.update({
     "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True, "axes.axisbelow": True,
     "grid.color": GRID, "grid.linewidth": 0.8, "xtick.color": TEXT_LIGHT, "ytick.color": TEXT_LIGHT,
     "xtick.labelcolor": TEXT, "ytick.labelcolor": TEXT, "legend.frameon": False,
-    "pdf.fonttype": 42,   # real text in the PDF, not outlines
 })
 
 
@@ -150,7 +149,7 @@ class Campaign:
 
     def __init__(self, folder, req, cc, manifests, args):
         self.out = args.out / folder.name if args.out else folder / "plots"
-        self.formats, self.show_title = args.format, not args.no_title
+        self.show_title = not args.no_title
         self.req = req.assign(fct_ms=req["fct_req_us" if args.fct == "request" else "fct_cnx_us"] / 1000)
         self.fct_name = ("Flow completion time" if args.fct == "request"
                          else "Flow completion time incl. handshake")
@@ -248,8 +247,7 @@ class Campaign:
 
     def save(self, fig, name):
         self.out.mkdir(parents=True, exist_ok=True)
-        for fmt in self.formats:
-            fig.savefig(self.out / f"{name}.{fmt}")
+        fig.savefig(self.out / f"{name}.png")
         plt.close(fig)
         print(f"  {name}")
 
@@ -446,8 +444,6 @@ def main():
     ap = argparse.ArgumentParser(description="Plots that compare the congestion control algorithms of a campaign")
     ap.add_argument("folder", type=Path, help="campaign folder, e.g. ../results/one_connection")
     ap.add_argument("--out", type=Path, help="where to write the plots (default: <folder>/plots)")
-    ap.add_argument("--format", nargs="+", default=["png", "pdf"], choices=["png", "pdf", "svg"],
-                    help="file formats (default: png pdf)")
     ap.add_argument("--baseline", default="cubic", help="algorithm that fct_vs_baseline compares with (default cubic)")
     ap.add_argument("--fct", choices=["request", "connection"], default="request",
                     help="measure the FCT from the request (default) or from the connection start (with the handshake)")
