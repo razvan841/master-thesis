@@ -69,6 +69,10 @@
 #define CLIENT_DEFAULT_TIMEOUT_S 60
 #define CLIENT_MAX_WAIT_US 100000 /* check timeouts and stop requests at least this often */
 #define CLIENT_REQUEST_BUFFER 1024
+/* Flow control limits given to the server, per connection and per stream. Far above the
+ * largest flow and 2 BDP, so that only congestion control limits the server. picoquic's
+ * defaults (1 MiB and 2 MiB) make flows wait on paths with a large BDP. */
+#define CLIENT_FLOW_CONTROL_MAX 0x4000000 /* 64 MiB */
 
 static const char* req_log_header =
     "label,cnx_index,cnx_id,req_index,stream_id,path,expected_bytes,body_bytes,status,ok,"
@@ -406,7 +410,14 @@ static int client_run_connection(client_run_t* run, client_request_t* req, size_
         /* Testbed: the server uses a self-signed test certificate. */
         picoquic_set_null_verifier(quic);
     }
-    if (config->qlog_dir != NULL) {
+    if (config->flow_control_max == 0) {
+        /* Otherwise -Z has already set the connection limit. */
+        ret = picoquic_set_default_tp_value(quic, picoquic_tp_initial_max_data, CLIENT_FLOW_CONTROL_MAX);
+    }
+    if (ret == 0) {
+        ret = picoquic_set_default_tp_value(quic, picoquic_tp_initial_max_stream_data_bidi_local, CLIENT_FLOW_CONTROL_MAX);
+    }
+    if (ret == 0 && config->qlog_dir != NULL) {
         ret = picoquic_set_qlog(quic, config->qlog_dir);
     }
     if (ret == 0 && config->bin_dir != NULL) {

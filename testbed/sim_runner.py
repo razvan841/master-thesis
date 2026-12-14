@@ -35,6 +35,7 @@ How a campaign maps to pico_sim:
     buffer_bdp   queue_delay_max = buffer_bdp x rtt_ms, drop-tail, at least 3 packets
     workload     each connection is a quicperf scenario with the same response sizes,
                  sequential or parallel; gap_ms only spaces the connections on the time axis
+    (client)     flow_control_max: the flow control limits of wip_client, 64 MiB
 The request and response times come from the client's qlog, the congestion control state
 from the server's qlog.
 """
@@ -63,7 +64,8 @@ from runner import REPO_DIR, append_runs_csv, expand_campaigns, load_campaign, l
 RESULTS_DIR = REPO_DIR / "results" / "sim"
 DEFAULT_PICO_SIM = REPO_DIR / "build" / "picoquic" / "pico_sim"
 PICOQUIC_DIR = REPO_DIR / "picoquic"                # pico_sim finds its test certificates here
-SIM_DEFAULTS = {"request_bytes": 32, "jitter_us": 0}
+# flow_control_max: as CLIENT_FLOW_CONTROL_MAX in apps/wip_client.c, so that only congestion control limits the server.
+SIM_DEFAULTS = {"request_bytes": 32, "jitter_us": 0, "flow_control_max": 64 * 1024 * 1024}
 MIN_QUEUE_BYTES = 3 * 1514                          # as runner.bottleneck_commands
 SPEC_LINE_MAX = 1000                                # pico_sim reads spec lines of at most 1023 characters
 SIM_TIMEOUT_S = 600                                 # wall time for one simulation
@@ -129,6 +131,7 @@ def spec_text(algorithm, link, sim, scenario, qlog_dir, target_us):
         f"data_rate_in_gbps: {link['data_rate_in_gbps']}",
         f"latency: {link['latency_us']}",
         f"queue_delay_max: {link['queue_delay_max_us']}",
+        f"flow_control_max: {int(sim['flow_control_max'])}",
         f"qlog_dir: {qlog_dir}",
     ]
     if int(sim["jitter_us"]) > 0:

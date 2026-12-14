@@ -195,7 +195,7 @@ The connection's event handler:
     - it decodes the HEADERS frame, which sets `stream_state.header.status` (e.g. 200);
     - for body data, it returns the data and its length (`available_data`), which is added to `body_bytes`;
     - for malformed HTTP/3 it returns NULL. The request then ends with "HTTP/3 parse error" and the connection is closed with the error code.
-  - On the first body data of a response of 1 MiB or more, if the handshake is confirmed, `picoquic_open_flow_control(cnx, stream_id, length)` raises the stream's flow control limit to the whole response size. Flow control then cannot slow down the transfer. picoquic's demo client does the same.
+  - On the first body data of a response of 1 MiB or more, if the handshake is confirmed, `picoquic_open_flow_control(cnx, stream_id, length)` raises the stream's flow control limit to the whole response size, as picoquic's demo client does. This only matters above 64 MiB: below, the limits set in `client_run_connection` are already high enough.
   - On `fin`, `client_finish_request` records `t_last_byte`.
 - `picoquic_callback_stream_reset` / `picoquic_callback_stop_sending`: the server aborted the stream, and the request ends with an error.
 - `picoquic_callback_almost_ready`: the client finished its side of the handshake and has the 1-RTT keys, the earliest moment a request can be sent. Records `t_handshake` and starts the requests.
@@ -233,19 +233,20 @@ Runs one connection, from start to finish:
 
 1. `picoquic_create_and_configure(config, NULL, NULL, now, NULL)` creates a **new QUIC context for every connection**. This guarantees a cold start: no session ticket, cached RTT or congestion window carries over from an earlier connection. No default callback is given, because the callback is set on the connection.
 2. `picoquic_set_null_verifier(quic)` turns off certificate checking, unless `-t` gave a root certificate. The testbed server uses a self-signed test certificate.
-3. Logs, if asked for: `picoquic_set_qlog`, `picoquic_set_binlog`, `picoquic_set_textlog` and `picoquic_perflog_setup`.
-4. The connection:
+3. `picoquic_set_default_tp_value` raises the flow control limits the client gives the server to 64 MiB (`CLIENT_FLOW_CONTROL_MAX`), for the connection (`initial_max_data`) and for each stream (`initial_max_stream_data_bidi_local`). This is far above the largest flow and 2 BDP, so only congestion control limits the server. With picoquic's defaults (1 MiB and 2 MiB), 2 MB flows waited for flow control on large-BDP paths. `-Z` still sets the connection limit.
+4. Logs, if asked for: `picoquic_set_qlog`, `picoquic_set_binlog`, `picoquic_set_textlog` and `picoquic_perflog_setup`.
+5. The connection:
    - records `t_start`;
    - `picoquic_create_cnx(quic, null_cid, null_cid, server_addr, t_start, version, sni, "h3", 1)` creates a client connection. The `1` means client mode, the null IDs let picoquic pick random connection IDs, and `"h3"` is the ALPN offered;
    - `picoquic_set_callback(cnx, client_callback, &ctx)` attaches the event handler;
    - `picoquic_get_logging_cnxid` gives the ID used in the logs;
    - `picoquic_start_client_cnx(cnx)` prepares the first Initial packet, which carries the TLS ClientHello.
-5. `picoquic_packet_loop_v2(quic, &param, client_loop_cb, &ctx)` opens a UDP socket on an ephemeral port and runs until the loop callback stops it. The Initial goes out in the first send step.
-6. Afterwards:
+6. `picoquic_packet_loop_v2(quic, &param, client_loop_cb, &ctx)` opens a UDP socket on an ephemeral port and runs until the loop callback stops it. The Initial goes out in the first send step.
+7. Afterwards:
    - unfinished requests get the end reason (e.g. "timeout");
    - transport errors are printed with `picoquic_get_local_error`, `picoquic_get_remote_error` and `picoquic_error_name`;
    - `client_log_requests` writes the results.
-7. Clean-up:
+8. Clean-up:
    - `picoquic_free(quic)` deletes the connection, which writes its `-F` line;
    - `h3zero_delete_data_stream_state` frees what the HTTP/3 parser allocated.
 
@@ -289,7 +290,7 @@ Splits `"10000,100000"` into separate strings. It copies the text with `picoquic
 
 | Part of picoquic | Functions and fields | Used by |
 |---|---|---|
-| Core API (`picoquic.h`, mostly `quicctx.c`) | `picoquic_get_first_cnx`, `picoquic_get_next_cnx`, `picoquic_get_cnx_state`, `picoquic_get_default_path_quality`, `picoquic_get_cnx_start_time`, `picoquic_get_logging_cnxid`, `picoquic_create_cnx`, `picoquic_set_callback`, `picoquic_start_client_cnx`, `picoquic_get_next_local_stream_id`, `picoquic_add_to_stream_with_ctx`, `picoquic_unlink_app_stream_ctx`, `picoquic_open_flow_control`, `picoquic_close`, `picoquic_get_local_error`, `picoquic_get_remote_error`, `picoquic_error_name`, `picoquic_set_null_verifier`, `picoquic_free`, `picoquic_current_time`, `picoquic_get_congestion_algorithm` | both |
+| Core API (`picoquic.h`, mostly `quicctx.c`) | `picoquic_get_first_cnx`, `picoquic_get_next_cnx`, `picoquic_get_cnx_state`, `picoquic_get_default_path_quality`, `picoquic_get_cnx_start_time`, `picoquic_get_logging_cnxid`, `picoquic_create_cnx`, `picoquic_set_callback`, `picoquic_start_client_cnx`, `picoquic_get_next_local_stream_id`, `picoquic_add_to_stream_with_ctx`, `picoquic_unlink_app_stream_ctx`, `picoquic_open_flow_control`, `picoquic_close`, `picoquic_get_local_error`, `picoquic_get_remote_error`, `picoquic_error_name`, `picoquic_set_null_verifier`, `picoquic_set_default_tp_value`, `picoquic_free`, `picoquic_current_time`, `picoquic_get_congestion_algorithm` | both |
 | Internal structures (`picoquic_internal.h`) | `cnx->path[0]`, `cnx->nb_paths`, `cnx->congestion_alg` (`congestion_algorithm_id`, `alg_observe`), `path->congestion_alg_state`, `path->bandwidth_estimate`, `path->peak_bandwidth_estimate`, `path->is_ssthresh_initialized`, `cnx->sni`, `cnx->cnx_state` | mostly the server |
 | Algorithm registry (`register_all_cc_algorithms.c`) | `picoquic_register_all_congestion_control_algorithms`, `picoquic_congestion_control_algorithms[]`, `picoquic_nb_congestion_control_algorithms` | both |
 | Configuration (`config.c`) | `picoquic_config_init`, `picoquic_config_option_letters`, `picoquic_config_command_line`, `picoquic_config_set_option`, `picoquic_config_usage_file`, `picoquic_config_clear`, `picoquic_create_and_configure` | both |

@@ -118,6 +118,7 @@ All times are in microseconds.
 | `jitter`, `wifi_jitter` | Delay jitter; `wifi_jitter: 1` switches from Gaussian to Wi-Fi-like jitter | 0 |
 | `l4s_max` | Turns on an L4S dual queue with this marking threshold | 0 |
 | `seed_cwin`, `seed_rtt` | Start the server from a remembered window (bytes) and RTT, as on a resumed connection | |
+| `flow_control_max` | Flow control limit the clients give the server at the start, per connection and per stream, in bytes. Added in our fork. With 0, picoquic's defaults (1 MiB and 2 MiB) apply, and flows above 1 MB can wait for flow control on large-BDP paths. `sim_runner.py` uses 64 MiB, like `wip_client` | 0 |
 | `qlog_dir` | Folder for qlogs, relative to where you run `pico_sim`. **It must exist** | none |
 
 
