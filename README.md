@@ -474,6 +474,15 @@ It uses only valid runs and successful requests. `python plot_campaign.py -h` li
 | `cwnd_over_time` | Congestion window of the largest flow (`--cwnd-size`) |
 | `summary.csv` | The numbers behind the plots |
 
+### The `rtt_rate` results
+
+[analysis/report/rtt_rate_results.md](analysis/report/rtt_rate_results.md) analyses the 25 `rtt_rate` campaigns, on the testbed and on the simulator. [analysis/rtt_rate_report.py](analysis/rtt_rate_report.py) regenerates its figures and numbers from the results copied by `testbed/pull_results.sh`:
+
+```sh
+cd analysis
+python rtt_rate_report.py ../server_results report     # needs server_results/testbed/ and server_results/sim/
+```
+
 ## Changes to picoquic: the `wip` algorithm
 
 `wip` is a placeholder for the new algorithm. It is a copy of picoquic's CUBIC, only change being that slow start quadruples every RTT.
