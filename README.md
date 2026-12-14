@@ -503,6 +503,15 @@ Also needed:
 | `picoquic/CMakeLists.txt` | Compiles `wip.c` and lists `picoquic_wip.h` |
 | `picoquic/picoquic/picoquic.vcxproj`, `.vcxproj.filters` | Visual Studio build only; not needed on Linux |
 
+The fork has two versions of CUBIC:
+
+| Name | File | What it is |
+|---|---|---|
+| `cubic` | `cubic.c` | Changed in this fork: a loss multiplies the window by 0.7 (RFC 9438), and cuts caused by spurious losses are undone |
+| `picocubic` | `picocubic.c` | picoquic's own version (upstream commit `0cd55f29`), with only the undo of spurious cuts fixed. It multiplies by 7/8, so it follows neither RFC 8312 nor RFC 9438 |
+
+[research_docs/Cubic_Spurious_Loss_Bug.md](research_docs/Cubic_Spurious_Loss_Bug.md) explains the bug in that undo, the fix, and how to check it.
+
 Adding another algorithm takes the same steps:
 1. A new `.c` file with a `picoquic_congestion_algorithm_t` record.
 2. A header declaring it.
