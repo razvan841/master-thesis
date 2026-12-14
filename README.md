@@ -483,6 +483,13 @@ cd analysis
 python rtt_rate_report.py ../server_results report     # needs server_results/testbed/ and server_results/sim/
 ```
 
+[analysis/report_cubic_bbr/results.md](analysis/report_cubic_bbr/results.md) is a shorter report on the same data, with basic statistics and graphs of `cubic` and `bbr` only. [analysis/cubic_bbr_report.py](analysis/cubic_bbr_report.py) regenerates it:
+
+```sh
+cd analysis
+python cubic_bbr_report.py ../server_results report_cubic_bbr
+```
+
 ## Changes to picoquic: the `wip` algorithm
 
 `wip` is a placeholder for the new algorithm. It is a copy of picoquic's CUBIC, only change being that slow start quadruples every RTT.

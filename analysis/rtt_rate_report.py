@@ -32,13 +32,13 @@ SEQUENTIAL = mcolors.LinearSegmentedColormap.from_list("blue", ["#f4f8fd", "#9dc
 
 # ---------------------------------------------------------------- loading
 
-def load(root):
+def load(root, algorithms=ALGOS):
     """One row per request with the statistics of its connection, and one row per run."""
     req_rows, cnx_rows, run_rows = [], [], []
     for platform in ("testbed", "sim"):
         for mpath in sorted((root / platform).glob("rtt_rate_*/*/manifest.json")):
             m = json.loads(mpath.read_text())
-            if not m.get("valid"):
+            if not m.get("valid") or m["algorithm"] not in algorithms:
                 continue
             d = mpath.parent
             key = dict(platform=platform, rate=float(m["network"]["rate_mbit"]), rtt=float(m["network"]["rtt_ms"]),
