@@ -10,12 +10,12 @@ network:
   rtt_ms: 50
   buffer_bdp: 1.0
 
-algorithms: [newreno, cubic, bbr, wip, bbr1, fast]
+algorithms: [cubic, bbr]
 repetitions: 3
 seed: 1               # fixes the random order of the algorithms in each block
 
 workload:
-  sizes: [10000, 20000, 50000, 100000, 250000, 500000, 1000000, 2000000, 3000000, 5000000]
+  sizes: [10000, 12000, 15000, 20000, 50000, 100000, 250000, 500000, 1000000, 2000000, 3000000, 5000000]
   repeat: 2
   per_cnx: 1
   gap_ms: 1000

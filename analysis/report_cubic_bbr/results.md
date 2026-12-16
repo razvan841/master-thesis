@@ -1,6 +1,5 @@
 # Cubic against BBR: basic statistics
 
-Flow completion time (FCT) of `cubic` and `bbr` in the 25 `rtt_rate` campaigns. Testbed results unless stated otherwise; section 6 compares them with the simulator.
 
 ## Summary
 
